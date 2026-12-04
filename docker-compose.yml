@@ -1,0 +1,342 @@
+﻿networks:
+  evolution_v2_default:
+    external: true
+    name: "evolution_v2_default"
+  n8n_n8n-network:
+    external: true
+    name: "n8n_n8n-network"
+
+services:
+
+  evolution_api:
+
+    container_name: "evolution_api"
+
+    entrypoint:
+      - "/bin/bash"
+      - "-c"
+      - ". ./Docker/scripts/deploy_database.sh && npm run start:prod"
+
+    environment:
+      - "DATABASE_SAVE_MESSAGE_UPDATE=true"
+      - "CACHE_REDIS_URI=redis://redis:6379/6"
+      - "CACHE_LOCAL_ENABLED=false"
+      - "DATABASE_SAVE_DATA_CHATS=true"
+      - "DATABASE_CONNECTION_CLIENT_NAME=evolution_exchange"
+      - "AUTHENTICATION_API_KEY="
+      - "CACHE_REDIS_SAVE_INSTANCES=false"
+      - "CACHE_REDIS_ENABLED=true"
+      - "DATABASE_SAVE_DATA_CONTACTS=true"
+      - "SERVER_URL=http://localhost:8080"
+      - "DATABASE_PROVIDER=postgresql"
+      - "DATABASE_SAVE_DATA_INSTANCE=true"
+      - "CACHE_REDIS_PREFIX_KEY=evolution"
+      - "DATABASE_CONNECTION_URI=postgresql://postgres::5432/evolution?schema=public"
+      - "DATABASE_SAVE_DATA_NEW_MESSAGE=true"
+      - "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      - "NODE_VERSION=24.11.1"
+      - "YARN_VERSION=1.22.22"
+      - "TZ=America/Sao_Paulo"
+      - "DOCKER_ENV=true"
+
+    hostname: "host"
+
+    image: "evoapicloud/evolution-api:v2.3.7"
+
+    ipc: "private"
+
+    labels:
+      com.docker.compose.config-hash: "9df174bf00445ad8bc325512b144503353e7a160467763f1c64ba3d7e848bada"
+      com.docker.compose.container-number: "1"
+      com.docker.compose.depends_on: "redis:service_started:false,postgres:service_healthy:false"
+      com.docker.compose.image: "sha256:456b4104b0ddffbb092d6b3c0560a4ae86fc3e014e885b882aca4b1b371dfc81"
+      com.docker.compose.oneoff: "False"
+      com.docker.compose.project: "evolution_v2"
+      com.docker.compose.project.config_files: "C:\\docker\\evolution_v2\\docker-compose.yml"
+      com.docker.compose.project.working_dir: "C:\\docker\\evolution_v2"
+      com.docker.compose.service: "evolution-api"
+      com.docker.compose.version: "5.5.1"
+      org.opencontainers.image.created: "2025-12-05T14:29:36.565Z"
+      org.opencontainers.image.description: "Evolution API is an open-source WhatsApp integration API"
+      org.opencontainers.image.licenses: "NOASSERTION"
+      org.opencontainers.image.revision: "cd800f2976e1e5b682fbf86a01ee4d85ae61f370"
+      org.opencontainers.image.source: "https://github.com/EvolutionAPI/evolution-api"
+      org.opencontainers.image.title: "evolution-api"
+      org.opencontainers.image.url: "https://github.com/EvolutionAPI/evolution-api"
+      org.opencontainers.image.version: "v2.3.7"
+
+    logging:
+      driver: "json-file"
+      options: {}
+
+    mac_address: "26:cc:1f:08:b8:0b"
+
+    networks:
+      - "evolution_v2_default"
+
+    ports:
+      - "8080:8080/tcp"
+
+    restart: "always"
+
+    volumes:
+      - "evolution_v2_evolution_instances:/evolution/instances"
+
+    working_dir: "/evolution"
+
+  evolution_postgres:
+
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=1000"
+
+    container_name: "evolution_postgres"
+
+    entrypoint:
+      - "docker-entrypoint.sh"
+
+    environment:
+      - "POSTGRES_DB=evolution"
+      - "POSTGRES_USER=postgres"
+      - "POSTGRES_PASSWORD=password"
+      - "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/15/bin"
+      - "GOSU_VERSION=1.19"
+      - "LANG=en_US.utf8"
+      - "PG_MAJOR=15"
+      - "PG_VERSION=15.19-1.pgdg13+2"
+      - "PGDATA=/var/lib/postgresql/data"
+
+    expose:
+      - "5432/tcp"
+
+    hostname: "3fc767ee4eab"
+
+    image: "postgres:15"
+
+    ipc: "private"
+
+    labels:
+      com.docker.compose.config-hash: "b88028dc35a858ab1597423e0769b5dc1e72e03397aaa48ee7b0c15494581670"
+      com.docker.compose.container-number: "1"
+      com.docker.compose.depends_on: ""
+      com.docker.compose.image: "sha256:e27d24a29acce1b554771ba68c43afa55446069d228310451bb8c96c1531d2cb"
+      com.docker.compose.oneoff: "False"
+      com.docker.compose.project: "evolution_v2"
+      com.docker.compose.project.config_files: "C:\\docker\\evolution_v2\\docker-compose.yml"
+      com.docker.compose.project.working_dir: "C:\\docker\\evolution_v2"
+      com.docker.compose.service: "postgres"
+      com.docker.compose.version: "5.5.1"
+
+    logging:
+      driver: "json-file"
+      options: {}
+
+    mac_address: "92:e1:82:1f:39:a3"
+
+    networks:
+      - "evolution_v2_default"
+
+    restart: "always"
+
+    volumes:
+      - "evolution_v2_postgres_data:/var/lib/postgresql/data"
+
+  evolution_redis:
+    command:
+      - "redis-server"
+      - "--appendonly"
+      - "yes"
+    container_name: "evolution_redis"
+    entrypoint:
+      - "docker-entrypoint.sh"
+    environment:
+      - "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      - "REDIS_VERSION=7.4.11"
+    expose:
+      - "6379/tcp"
+    hostname: "a1546e07bdc2"
+    image: "redis:7"
+    ipc: "private"
+    labels:
+      com.docker.compose.config-hash: "bb116f52a720ae68fdd681ef1b48e68ce6e031d8594eaab5d8b7ebb76040a363"
+      com.docker.compose.container-number: "1"
+      com.docker.compose.depends_on: ""
+      com.docker.compose.image: "sha256:95acc00495ddacfec75111ba47021f903121a890311d49264c723b4423ac9601"
+      com.docker.compose.oneoff: "False"
+      com.docker.compose.project: "evolution_v2"
+      com.docker.compose.project.config_files: "C:\\docker\\evolution_v2\\docker-compose.yml"
+      com.docker.compose.project.working_dir: "C:\\docker\\evolution_v2"
+      com.docker.compose.service: "redis"
+      com.docker.compose.version: "5.5.1"
+    logging:
+      driver: "json-file"
+      options: {}
+    mac_address: "62:22:5f:3f:cc:b5"
+    networks:
+      - "evolution_v2_default"
+    restart: "always"
+    volumes:
+      - "evolution_v2_redis_data:/data"
+    working_dir: "/data"
+
+  n8n:
+
+    container_name: "n8n"
+
+    entrypoint:
+      - "tini"
+      - "--"
+      - "/docker-entrypoint.sh"
+
+    environment:
+      - "N8N_HOST=localhost"
+      - "N8N_PORT=5678"
+      - "NODE_ENV=production"
+      - "DB_TYPE=sqlite"
+      - "N8N_BASIC_AUTH_USER=admin"
+      - "N8N_BASIC_AUTH_ACTIVE=true"
+      - "N8N_PROTOCOL=http"
+      - "N8N_BASIC_AUTH_PASSWORD=password"
+      - "NODE_VERSION=26.7.0-r0"
+      - "NPM_CONFIG_UPDATE_NOTIFIER=false"
+      - "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      - "NODE_PATH=/usr/local/lib/node_modules"
+      - "N8N_RELEASE_TYPE=stable"
+      - "SHELL=/bin/sh"
+
+    hostname: "3a6d8752ba24"
+
+    image: "n8nio/n8n"
+
+    ipc: "private"
+
+    labels:
+      com.docker.compose.config-hash: "a89f7887d54d52a58fe5b9e4b7055b72ce84339ddfb37baf53acb8f059ad8008"
+      com.docker.compose.container-number: "1"
+      com.docker.compose.depends_on: ""
+      com.docker.compose.image: "sha256:fefc133d943632c5d58997f476b8a7a6130039fab2979f4c265f92e18d15c22e"
+      com.docker.compose.oneoff: "False"
+      com.docker.compose.project: "n8n"
+      com.docker.compose.project.config_files: "C:\\docker\\n8n\\docker-compose.yml"
+      com.docker.compose.project.working_dir: "C:\\docker\\n8n"
+      com.docker.compose.service: "n8n"
+      com.docker.compose.version: "5.5.1"
+      com.docker.dhi.chain-id: "sha256:345b12b168ca26df4099ff68ad878a18c02d80e187dd91f8406f505bda2c04ce"
+      com.docker.dhi.compliance: "cis"
+      com.docker.dhi.created: "2026-08-10T17:01:42Z"
+      com.docker.dhi.date.release: "2026-05-05"
+      com.docker.dhi.definition: "image/node/alpine-3.24/26-dev"
+      com.docker.dhi.distro: "alpine-3.24"
+      com.docker.dhi.entitlement: "public"
+      com.docker.dhi.flavor: ""
+      com.docker.dhi.name: "dhi/node"
+      com.docker.dhi.package-manager: "apk"
+      com.docker.dhi.shell: "busybox"
+      com.docker.dhi.title: "Node.js 26.x (dev)"
+      com.docker.dhi.url: "https://dhi.io/catalog/node"
+      com.docker.dhi.variant: "dev"
+      com.docker.dhi.version: "26.7.0-alpine3.24-dev"
+      org.opencontainers.image.description: "Workflow Automation Tool"
+      org.opencontainers.image.source: "https://github.com/n8n-io/n8n"
+      org.opencontainers.image.title: "n8n"
+      org.opencontainers.image.url: "https://n8n.io"
+      org.opencontainers.image.version: "2.41.6"
+
+    logging:
+      driver: "json-file"
+      options: {}
+
+    mac_address: "22:cc:f5:19:cd:08"
+
+    networks:
+      - "n8n_n8n-network"
+
+    ports:
+      - "5678:5678/tcp"
+
+    restart: "unless-stopped"
+
+    user: "node"
+
+    volumes:
+      - "C:\\docker\\n8n\\data:/home/node/.n8n"
+
+    working_dir: "/home/node"
+
+  postgres_memoria:
+    command:
+      - "postgres"
+    container_name: "postgres_memoria"
+    entrypoint:
+      - "docker-entrypoint.sh"
+    environment:
+      - "POSTGRES_USER=user"
+      - "POSTGRES_PASSWORD=password"
+      - "POSTGRES_DB=memoria_agente"
+      - "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      - "GOSU_VERSION=1.20"
+      - "LANG=en_US.utf8"
+      - "PG_MAJOR=16"
+      - "PG_VERSION=16.16"
+      - "PG_SHA256=9d5cd8633043b75740d5d59749c6b7365e6aeb53c47098b1a5e80bb18f87881a"
+      - "DOCKER_PG_LLVM_DEPS=llvm21-dev \t\tclang21"
+      - "PGDATA=/var/lib/postgresql/data"
+    expose:
+      - "5432/tcp"
+    hostname: "efdaa1f13eb6"
+    image: "postgres:16-alpine"
+    ipc: "private"
+    logging:
+      driver: "json-file"
+      options: {}
+    mac_address: "ce:f7:c7:89:18:84"
+    networks:
+      - "n8n_n8n-network"
+    restart: "unless-stopped"
+    volumes:
+      - "postgres_memoria_data:/var/lib/postgresql/data"
+    working_dir: "/"
+
+  redis_memoria:
+    command:
+      - "redis-server"
+      - "--requirepass"
+      - "password"
+      - "--appendonly"
+      - "yes"
+    container_name: "redis_memoria"
+    entrypoint:
+      - "docker-entrypoint.sh"
+    environment:
+      - "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      - "REDIS_VERSION=7.4.12"
+    expose:
+      - "6379/tcp"
+    hostname: "95cd83f05938"
+    image: "redis:7-alpine"
+    ipc: "private"
+    logging:
+      driver: "json-file"
+      options: {}
+    mac_address: "8a:13:8e:50:1b:fa"
+    networks:
+      - "n8n_n8n-network"
+    restart: "unless-stopped"
+    volumes:
+      - "redis_memoria_data:/data"
+    working_dir: "/data"
+
+version: "3.6"
+
+volumes:
+  evolution_v2_evolution_instances:
+    external: true
+  evolution_v2_postgres_data:
+    external: true
+  evolution_v2_redis_data:
+    external: true
+  postgres_memoria_data:
+    external: true
+  redis_memoria_data:
+    external: true

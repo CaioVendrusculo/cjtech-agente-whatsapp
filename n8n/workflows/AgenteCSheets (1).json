@@ -1,0 +1,259 @@
+{
+  "name": "AgenteCSheets",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "termo_busca"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -416,
+        -64
+      ],
+      "id": "e7651c31-f01c-47f1-8b06-b2cd09ae1c2e",
+      "name": "Chamada"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Captura o termo enviado pelo nó Chamada\nconst termoOriginal = String($('Chamada').first().json.termo_busca || '').trim();\n\n// 2. Lê o catálogo do INPUT (aceita get_catalogo, cacheCatalogo, data, value ou qualquer campo JSON)\nconst itensEntrada = $input.all().map(i => i.json);\nconst primeiroItem = itensEntrada[0] || {};\n\nlet rawCache =\n  primeiroItem.get_catalogo ??\n  primeiroItem.cacheCatalogo ??\n  primeiroItem.data ??\n  primeiroItem.value;\n\n// Caso o campo tenha outro nome, procura qualquer string JSON de array/objeto no item\nif (!rawCache) {\n  for (const valor of Object.values(primeiroItem)) {\n    if (typeof valor === 'string' && valor.trim().startsWith('[')) {\n      rawCache = valor;\n      break;\n    }\n  }\n}\n\nlet catalogo = [];\ntry {\n  if (typeof rawCache === 'string') {\n    catalogo = JSON.parse(rawCache.trim());\n  } else if (Array.isArray(rawCache)) {\n    catalogo = rawCache;\n  } else if (itensEntrada.length > 1) {\n    catalogo = itensEntrada;\n  }\n  if (!Array.isArray(catalogo)) catalogo = [catalogo];\n} catch (e) {\n  catalogo = [];\n}\n\n// 3. Normalização: converte MAIÚSCULAS -> minúsculas ANTES de limpar acentos/símbolos\nconst normalizar = (texto) =>\n  String(texto || '')\n    .toLowerCase()\n    .normalize('NFD')\n    .replace(/[\\u0300-\\u036f]/g, '')\n    .replace(/[^a-z0-9\\s]/g, ' ')\n    .replace(/\\s+/g, ' ')\n    .trim();\n\n// 4. Palavras de ligação e palavras de serviço\nconst stopWords = new Set([\n  'de', 'do', 'da', 'dos', 'das', 'no', 'na', 'nos', 'nas',\n  'para', 'pra', 'com', 'sem', 'por', 'meu', 'minha', 'um', 'uma',\n  'quanto', 'custa', 'valor', 'preco', 'precos', 'fazer', 'realizar',\n  'preciso', 'quero', 'gostaria', 'saber', 'voces', 'fazem', 'tem',\n  'servico', 'servicos', 'ola', 'bom', 'dia', 'boa', 'tarde', 'noite',\n  'troca', 'trocar', 'arrumar', 'consertar', 'manutencao', 'reparo'\n]);\n\nconst serviceWords = new Set([\n  'tela', 'frontal', 'display', 'vidro', 'touch', 'oled', 'amoled', 'incell',\n  'bateria', 'conector', 'carga', 'carregamento', 'limpeza', 'pasta',\n  'termica', 'formatacao', 'placa', 'camera', 'falante', 'microfone',\n  'pelicula', 'capa', 'carregador', 'cabo', 'fonte', 'ssd', 'memoria', 'ram',\n  'carcaca', 'tampa', 'touchpad', 'preventiva', 'revisao'\n]);\n\nconst tokens = normalizar(termoOriginal)\n  .split(' ')\n  .filter(t => t.length >= 2 && !stopWords.has(t));\n\nif (tokens.length === 0) {\n  return [{\n    json: {\n      encontrados: 0,\n      total_catalogo_lido: catalogo.length,\n      mensagem: 'Termo muito genérico. Pergunte ao cliente qual é o aparelho/modelo e qual serviço ou peça ele precisa.'\n    }\n  }];\n}\n\nconst deviceTokens = tokens.filter(t => !serviceWords.has(t));\nconst serviceTokens = tokens.filter(t => serviceWords.has(t));\n\n// 5. Filtra e pontua todas as linhas da planilha\nlet candidatos = [];\n\nfor (const linha of catalogo) {\n  if (!linha || typeof linha !== 'object') continue;\n\n  const chaveAtivo = Object.keys(linha).find(k => normalizar(k) === 'ativo');\n  if (chaveAtivo && normalizar(linha[chaveAtivo]) === 'nao') continue;\n\n  const camposLimpos = {};\n  for (const [k, v] of Object.entries(linha)) {\n    if (k !== 'row_number' && String(v ?? '').trim() !== '') {\n      camposLimpos[k] = v;\n    }\n  }\n  if (Object.keys(camposLimpos).length === 0) continue;\n\n  const textoLinha = normalizar(Object.values(camposLimpos).join(' '));\n  const palavrasLinha = new Set(textoLinha.split(' '));\n\n  let pontos = 0;\n  let deviceHits = 0;\n  let serviceHits = 0;\n\n  for (const token of deviceTokens) {\n    const singular = token.endsWith('s') && token.length > 3 ? token.slice(0, -1) : token;\n    if (palavrasLinha.has(token) || palavrasLinha.has(singular)) {\n      pontos += /\\d/.test(token) ? 6 : 5;\n      deviceHits++;\n    } else if (textoLinha.includes(token) || textoLinha.includes(singular)) {\n      pontos += 4;\n      deviceHits++;\n    }\n  }\n\n  for (const token of serviceTokens) {\n    const singular = token.endsWith('s') && token.length > 3 ? token.slice(0, -1) : token;\n    if (palavrasLinha.has(token) || palavrasLinha.has(singular)) {\n      pontos += 3;\n      serviceHits++;\n    } else if (textoLinha.includes(token) || textoLinha.includes(singular)) {\n      pontos += 2;\n      serviceHits++;\n    }\n  }\n\n  if (deviceTokens.length > 0 && deviceHits === 0) continue;\n\n  if ((deviceHits + serviceHits) === tokens.length && tokens.length > 1) {\n    pontos += 5;\n  }\n\n  if (pontos > 0) {\n    candidatos.push({ pontos, item: camposLimpos });\n  }\n}\n\ncandidatos.sort((a, b) => b.pontos - a.pontos);\n\nif (candidatos.length > 0) {\n  const corteMinimo = candidatos[0].pontos * 0.55;\n  candidatos = candidatos.filter(c => c.pontos >= corteMinimo);\n}\n\nconst topResultados = candidatos.slice(0, 5).map(c => c.item);\n\nif (topResultados.length === 0) {\n  return [{\n    json: {\n      encontrados: 0,\n      total_catalogo_lido: catalogo.length,\n      termo_buscado: termoOriginal,\n      mensagem: 'NENHUM_ITEM_ENCONTRADO: Este modelo ou serviço não está cadastrado na tabela ativa. Não estime valores: informe que precisa verificar cotação com o técnico e ofereça agendar avaliação ou transferir para atendimento humano.'\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    encontrados: topResultados.length,\n    total_catalogo_lido: catalogo.length,\n    termo_buscado: termoOriginal,\n    itens: topResultados\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        928,
+        -240
+      ],
+      "id": "0587d4a8-d46b-4a1d-984c-38cbbe1519f0",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1_0cxXACobFuWxPXqvxhLIk9UVOGhSfQ-Qw0KBzGQDk4",
+          "mode": "list",
+          "cachedResultName": "Cópia de Tabela de Preços Troca de Tela / Frontal",
+          "cachedResultUrl": "https://docs.google.com"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 220622131,
+          "mode": "list",
+          "cachedResultName": "Untitled",
+          "cachedResultUrl": "https://docs.google.com"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        368,
+        32
+      ],
+      "id": "60e07caa-5e68-4349-bc6f-8cc704de7db0",
+      "name": "tabela_preços",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "eAKjwlq83oulFDmE",
+          "name": "AgenteC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const linhas = $input.all().map(item => item.json);\n\nreturn [\n  {\n    json: {\n      cacheCatalogo: JSON.stringify(linhas)\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        576,
+        32
+      ],
+      "id": "b4b0e07d-9356-414f-9be3-9ccf6acf6042",
+      "name": "checagem"
+    },
+    {
+      "parameters": {
+        "operation": "set",
+        "key": "cjtech:catalogo",
+        "value": "={{ $json.cacheCatalogo }}",
+        "keyType": "string",
+        "expire": true,
+        "ttl": 300
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        800,
+        32
+      ],
+      "id": "5fc71055-fe00-49ce-807f-18832895bc23",
+      "name": "cache",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "bb076b01-d496-4275-8a39-49902cb2d79c",
+              "leftValue": "={{ $json.get_catalogo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        144,
+        -80
+      ],
+      "id": "73830d0b-b51b-4bca-b978-11c6fd39f95c",
+      "name": "se_cash"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "propertyName": "get_catalogo",
+        "key": "cjtech:catalogo",
+        "keyType": "string",
+        "options": {
+          "dotNotation": false
+        }
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        -112,
+        -80
+      ],
+      "id": "e76fe0ae-adb1-4882-850b-68eededfeae2",
+      "name": "armazenagem",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Chamada": {
+      "main": [
+        [
+          {
+            "node": "armazenagem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "tabela_preços": {
+      "main": [
+        [
+          {
+            "node": "checagem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "checagem": {
+      "main": [
+        [
+          {
+            "node": "cache",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "cache": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "se_cash": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "tabela_preços",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "armazenagem": {
+      "main": [
+        [
+          {
+            "node": "se_cash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "SujR3q7Ndn1pzsQF",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "2f651ce2-3d83-4cdc-8233-42d673778236",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "9ee5710c8317377e852ea7a98af645fcd96ca5928bad1f1a3e81ac083baf6796"
+  },
+  "nodeGroups": [],
+  "id": "jlBvIcnMIi8wXA6P",
+  "tags": []
+}

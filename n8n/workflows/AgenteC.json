@@ -1,0 +1,2463 @@
+{
+  "name": "AgenteC",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## ZONA 1: INGESTÃO ASSÍNCRONA, SEGURANÇA & ANTI-ECO\n- **Webhook + Respond 200 OK imediato:** Evita timeouts e reenvios duplicados da Evolution API.\n- **Normalização & Filtro LGPD:** Bloqueia grupos (@g.us), status, newsletters e unifica `conversation` + `extendedTextMessage`.\n- **Trava Anti-Eco (`bot_msg:{id}`):** Diferencia mensagens enviadas pelo próprio bot das mensagens digitadas por um atendente humano no celular.",
+        "height": 760,
+        "width": 1380,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "7b5bea5e-4cf3-45ea-9268-89e9b75f58fe",
+      "name": "Nota Zona 1 - Entrada e Seguranca"
+    },
+    {
+      "parameters": {
+        "content": "## ZONA 2: MULTIMÍDIA & BUFFER ANTI-RACE CONDITION\n- **Pausa Humana com TTL (4h):** Se um humano assumir, o bot silencia por 4h (ou até o atendente digitar `#bot`).\n- **Multimodal:** Transcreve áudio (Whisper) e analisa imagens (Vision) com retry automático.\n- **Debounce por Timestamp (`last_ts`):** Agrupa mensagens picadas sem perder mensagens que chegam no milissegundo da leitura.",
+        "height": 760,
+        "width": 1740,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        0
+      ],
+      "id": "ee095a9a-88df-4d6f-bc57-7c781ef37953",
+      "name": "Nota Zona 2 - Multimodal e Buffer Redis"
+    },
+    {
+      "parameters": {
+        "content": "## ZONA 3: AGENTE IA, MEMÓRIA POSTGRES & ENTREGA SEGURA\n- **Configuração Centralizada:** Dados da loja, horários e regras ficam isolados no nó `Configuracao_Loja`.\n- **Memória Persistente:** PostgreSQL isolado por `sessionKey = telefone`.\n- **Entrega Segura:** `JSON.stringify` evita quebra de JSON por aspas/quebras de linha e registra cada ID enviado no Redis.",
+        "height": 760,
+        "width": 1680,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3248,
+        0
+      ],
+      "id": "1b39b348-96d7-433d-a79a-1f7c870355a7",
+      "name": "Nota Zona 3 - Nucleo Cognitivo e Entrega"
+    },
+    {
+      "parameters": {
+        "content": "## ZONA 4: MOTOR DETERMINÍSTICO DE AGENDA & HANDOFF\n- **Cálculo Matemático em JS:** Zero uso de LLM para calcular horários livres (100% preciso, 1ms de latência, custo zero).\n- **Validação de Conflito e Propriedade:** Checa conflito antes de criar/reagendar e valida o telefone do dono antes de cancelar por `event_id`.\n- **Zero E-mail Falso:** Não envia convites do Google Calendar para endereços inventados.",
+        "height": 628,
+        "width": 1756,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        832
+      ],
+      "id": "191d64eb-79c6-4e81-a5fa-bf65e2b0c5b3",
+      "name": "Nota Zona 4 - Motor Deterministico Agenda"
+    },
+    {
+      "parameters": {
+        "content": "## ZONA 5: OBSERVABILIDADE & ALERTA DE FALHAS\n- **Error Trigger:** Captura qualquer exceção não tratada em produção e alerta o gestor no WhatsApp com o nome do nó e o erro.",
+        "height": 420,
+        "width": 1680,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3248,
+        864
+      ],
+      "id": "d13d4af6-d8fd-4b3f-a5b7-156a547b1534",
+      "name": "Nota Zona 5 - Observabilidade"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "atendimento",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        80,
+        384
+      ],
+      "id": "e9677fa5-2ca7-487b-9fe8-0980343d637c",
+      "name": "Webhook_Evolution",
+      "webhookId": "82db2370-9167-43c1-b652-21040f0983c7"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'accepted', timestamp: $now.toISO() }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        304,
+        384
+      ],
+      "id": "9a84cc23-9c2c-4d0b-8b2f-713b374503ee",
+      "name": "Respond_200_OK"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalização defensiva de payload da Evolution API (v1/v2)\nconst body = $input.first().json.body || $input.first().json || {};\nconst event = body.event || '';\nconst data = body.data || {};\nconst key = data.key || {};\nconst msg = data.message || {};\n\nconst remoteJid = String(key.remoteJid || '');\nconst fromMe = Boolean(key.fromMe);\nconst messageId = String(key.id || '');\nconst instance = String(body.instance || '');\n// Corrige localhost para host.docker.internal mantendo a porta, se aplicável\nconst rawServerUrl = String(body.server_url || 'http://host.docker.internal:8080');\nconst serverUrl = rawServerUrl.replace(/localhost:(\\d+)/g, 'host.docker.internal:$1').replace(/\\/$/, '');\n\n// 1. Bloqueio de segurança: ignora eventos que não sejam mensagens, grupos, status e newsletters\nconst isGroup = remoteJid.endsWith('@g.us');\nconst isBroadcast = remoteJid === 'status@broadcast' || remoteJid.endsWith('@broadcast');\nconst isNewsletter = remoteJid.endsWith('@newsletter');\nconst isMessageEvent = !event || event === 'messages.upsert' || event === 'MESSAGES_UPSERT';\n\nif (!isMessageEvent || !remoteJid || isGroup || isBroadcast || isNewsletter || !messageId) {\n  return [{\n    json: {\n      route: 'ignore',\n      reason: 'non_private_or_system_event',\n      remoteJid,\n      event\n    }\n  }];\n}\n\n// 2. Sanitização estrita do telefone (somente dígitos)\nconst telefone = remoteJid.replace('@s.whatsapp.net', '').replace(/\\D/g, '');\nconst pushName = String(data.pushName || 'Cliente').replace(/[<>]/g, '').trim();\n\n// 3. Extração unificada de conteúdo (suporta texto simples, reply/quote, áudio e imagem)\nlet mediaCategory = 'unsupported';\nlet textContent = '';\nlet caption = '';\n\nif (msg.conversation) {\n  mediaCategory = 'text';\n  textContent = String(msg.conversation);\n} else if (msg.extendedTextMessage && msg.extendedTextMessage.text) {\n  mediaCategory = 'text';\n  textContent = String(msg.extendedTextMessage.text);\n} else if (msg.audioMessage) {\n  mediaCategory = 'audio';\n} else if (msg.imageMessage) {\n  mediaCategory = 'image';\n  caption = String(msg.imageMessage.caption || '');\n} else if (msg.reactionMessage) {\n  mediaCategory = 'reaction';\n  textContent = String(msg.reactionMessage.text || '');\n}\n\n// 4. Classificação de rota: Saída da loja (fromMe) vs Entrada de Cliente\nconst route = fromMe ? 'fromMe_outbound' : 'customer_inbound';\n\nreturn [{\n  json: {\n    route,\n    telefone,\n    pushName,\n    fromMe,\n    messageId,\n    mediaCategory,\n    textContent: textContent.trim(),\n    caption: caption.trim(),\n    instance,\n    serverUrl,\n    receivedAtMs: Date.now()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        528,
+        384
+      ],
+      "id": "dca5ad38-adf2-4f1d-a4be-bd89a5223422",
+      "name": "Normalizador_e_Filtro_Seguranca"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "customer_inbound",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "cliente"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "fromMe_outbound",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "saida_loja"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        752,
+        368
+      ],
+      "id": "cfb54697-80cc-4ed1-8a1b-5941bb1e9095",
+      "name": "Roteador_Principal"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        960,
+        608
+      ],
+      "id": "45a3ec48-ecb1-4137-94e6-50d763ec410e",
+      "name": "Ignorar_Evento"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "propertyName": "isBotMessage",
+        "key": "=bot_msg:{{ $json.messageId }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        960,
+        192
+      ],
+      "id": "b1121581-5b50-44a5-91f4-44dfbd25d378",
+      "name": "Redis_Check_Eco_Bot",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.isBotMessage }}",
+              "rightValue": "1",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1168,
+        192
+      ],
+      "id": "a4292064-944f-47c6-b9af-b627de8c8dc9",
+      "name": "Foi_Enviado_Pelo_Bot?"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1360,
+        80
+      ],
+      "id": "d05b3497-a78c-4728-851f-45de2c3b28a7",
+      "name": "Ignorar_Eco_Bot"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.textContent }}",
+              "rightValue": "#bot",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              },
+              "id": "b8046e1a-0714-4525-8762-c3d70cf86924"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1360,
+        272
+      ],
+      "id": "5ff652e3-0c0f-4895-a625-f555e97e2956",
+      "name": "Comando_Reativar_Bot?"
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "key": "=pause:{{ $('Normalizador_e_Filtro_Seguranca').item.json.telefone }}"
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        1568,
+        192
+      ],
+      "id": "78b89e28-ef38-4650-83b4-a05e15300837",
+      "name": "Redis_Reativar_Bot",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "set",
+        "key": "=pause:{{ $('Normalizador_e_Filtro_Seguranca').item.json.telefone }}",
+        "value": "human_active",
+        "expire": true,
+        "ttl": 14400
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        1568,
+        352
+      ],
+      "id": "10ec80d6-875f-48e6-8497-41c81bf8e8f8",
+      "name": "Redis_Pausar_Humano_TTL4h",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "propertyName": "pauseStatus",
+        "key": "=pause:{{ $('Normalizador_e_Filtro_Seguranca').item.json.telefone }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        1504,
+        544
+      ],
+      "id": "a9426d40-8d2a-40ab-a794-a3a82fc933c2",
+      "name": "Redis_Consultar_Pausa",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.pauseStatus }}",
+              "rightValue": "human_active",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1712,
+        544
+      ],
+      "id": "9b7e8e7d-0bfb-4c79-a7e7-3cf6f5823753",
+      "name": "Atendimento_Humano_Ativo?"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1904,
+        384
+      ],
+      "id": "783dcfca-9f8f-47be-ba29-15f2a3c3fee0",
+      "name": "Silenciar_Bot_Em_Pausa"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.mediaCategory }}",
+                    "rightValue": "text",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "texto"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.mediaCategory }}",
+                    "rightValue": "audio",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "audio"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.mediaCategory }}",
+                    "rightValue": "image",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "imagem"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1904,
+        560
+      ],
+      "id": "1a33a8d0-3f63-4dce-993a-2075f3eb22fa",
+      "name": "Switch_Tipo_Midia"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0cc36f2d-b245-4751-a18f-8104a1cc1549",
+              "name": "texto_normalizado",
+              "value": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.textContent }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2352,
+        384
+      ],
+      "id": "37edd7fd-0b18-4acc-9e14-3aa7be56984e",
+      "name": "Formatar_Texto"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.serverUrl }}/chat/getBase64FromMediaMessage/{{ $('Normalizador_e_Filtro_Seguranca').item.json.instance }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ message: { key: { id: $('Normalizador_e_Filtro_Seguranca').item.json.messageId } }, convertToMp4: false }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2128,
+        544
+      ],
+      "id": "3895ca12-444e-4629-9ff6-5e851972c5dd",
+      "name": "Evo_Baixar_Audio_Base64",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "19NVbZwtq2ewpinF",
+          "name": "AgenteTeste"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "toBinary",
+        "sourceProperty": "base64",
+        "options": {
+          "fileName": "audio.ogg",
+          "mimeType": "audio/ogg"
+        }
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        2288,
+        544
+      ],
+      "id": "6a3e0f83-074d-4711-9131-9e46f0b8b6b0",
+      "name": "Converter_Audio_Binario"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "946cca96-e498-4717-a82c-3f1b2ff76f8f",
+              "name": "texto_normalizado",
+              "value": "=[Áudio transcrito do cliente]: {{ $json.content.parts[0].text }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2608,
+        544
+      ],
+      "id": "5b5b6802-d8b8-4146-9b29-1fb32b5fab84",
+      "name": "Formatar_Audio"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.serverUrl }}/chat/getBase64FromMediaMessage/{{ $('Normalizador_e_Filtro_Seguranca').item.json.instance }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ message: { key: { id: $('Normalizador_e_Filtro_Seguranca').item.json.messageId } }, convertToMp4: false }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2128,
+        688
+      ],
+      "id": "1043302f-57b6-41be-bee8-920586d3f63e",
+      "name": "Evo_Baixar_Imagem_Base64",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "19NVbZwtq2ewpinF",
+          "name": "AgenteTeste"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "toBinary",
+        "sourceProperty": "base64",
+        "options": {
+          "fileName": "imagem.jpg",
+          "mimeType": "image/jpeg"
+        }
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        2288,
+        688
+      ],
+      "id": "fd6256dc-bbbc-4f69-bd48-bee242647f44",
+      "name": "Converter_Imagem_Binario"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "96f9e1d4-4acb-4c97-92de-b0605eb8b1d4",
+              "name": "texto_normalizado",
+              "value": "=[Imagem enviada pelo cliente]: {{ $json.content }}{{ $('Normalizador_e_Filtro_Seguranca').item.json.caption ? ' | Legenda: ' + $('Normalizador_e_Filtro_Seguranca').item.json.caption : '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2608,
+        688
+      ],
+      "id": "01f1e8a8-148e-43ea-84d2-2431a3e44fe7",
+      "name": "Formatar_Imagem"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1fad459b-d44e-4014-bea8-924f900b0abc",
+              "name": "texto_normalizado",
+              "value": "[O cliente enviou um arquivo não suportado como figurinha, vídeo ou contato. Informe educadamente que você consegue ler texto, áudio e fotos.]",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2352,
+        832
+      ],
+      "id": "6bbd948f-f5c7-4642-bd78-0c7c362f541c",
+      "name": "Aviso_Midia_Nao_Suportada"
+    },
+    {
+      "parameters": {
+        "operation": "push",
+        "list": "=queue:{{ $('Normalizador_e_Filtro_Seguranca').item.json.telefone }}",
+        "messageData": "={{ $json.texto_normalizado }}",
+        "tail": true
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        2784,
+        544
+      ],
+      "id": "d75ffbeb-e739-4454-b596-fdb6061118d5",
+      "name": "Redis_Push_Fila",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "set",
+        "key": "=last_ts:{{ $('Normalizador_e_Filtro_Seguranca').item.json.telefone }}",
+        "value": "={{ String($('Normalizador_e_Filtro_Seguranca').item.json.receivedAtMs) }}",
+        "expire": true,
+        "ttl": 300
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        2928,
+        544
+      ],
+      "id": "4580b758-8303-49ae-83e1-b4ead97404cf",
+      "name": "Redis_Set_Ultimo_Timestamp",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 21
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3072,
+        544
+      ],
+      "id": "939ad49e-4390-4271-ab9d-14ce95f31f6d",
+      "name": "Wait_Debounce_8s",
+      "webhookId": "bc690335-6c89-4ad6-81c2-4cd5343c702f"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "propertyName": "latestTs",
+        "key": "=last_ts:{{ $('Normalizador_e_Filtro_Seguranca').item.json.telefone }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        2928,
+        720
+      ],
+      "id": "eaedce11-c471-42db-b4bd-3fba353a4c4c",
+      "name": "Redis_Get_Ultimo_Timestamp",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ String($json.latestTs) }}",
+              "rightValue": "={{ String($('Normalizador_e_Filtro_Seguranca').item.json.receivedAtMs) }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3072,
+        720
+      ],
+      "id": "a7a59b68-aeb4-4429-9314-cc3c42453ae3",
+      "name": "Sou_A_Ultima_Execucao?"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "propertyName": "mensagensFila",
+        "key": "=queue:{{ $('Normalizador_e_Filtro_Seguranca').item.json.telefone }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        3312,
+        288
+      ],
+      "id": "f350200f-fce7-4913-a83b-7238e0cefa71",
+      "name": "Redis_Ler_Fila_Completa",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "key": "=queue:{{ $('Normalizador_e_Filtro_Seguranca').item.json.telefone }}"
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        3488,
+        288
+      ],
+      "id": "6d37be91-df7f-421c-851c-602f64d662a0",
+      "name": "Redis_Limpar_Fila",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "814d1997-dc72-4b9b-ae9e-c7a14e2a8d55",
+              "name": "nome_loja",
+              "value": "CJ Tech Assistência & Loja",
+              "type": "string"
+            },
+            {
+              "id": "b48631bb-d589-4825-8f0a-845e1ca8ae0f",
+              "name": "nome_agente",
+              "value": "AgenteC",
+              "type": "string"
+            },
+            {
+              "id": "963d762e-48ea-4a99-8feb-b8155706c2dd",
+              "name": "endereco_loja",
+              "value": "Rua Saldanha Marinho, 1078 - Centro",
+              "type": "string"
+            },
+            {
+              "id": "03f19c86-bfe7-48af-8e36-47324ad6f850",
+              "name": "horario_texto",
+              "value": "Segunda a Sexta das 08:00 às 12:00 e das 13:30 às 18:00. Sábado das 08:00 às 12:00.",
+              "type": "string"
+            },
+            {
+              "id": "9a7b6c56-99b2-4b2b-80a9-ff806e0a19a3",
+              "name": "duracao_padrao_min",
+              "value": 30,
+              "type": "number"
+            },
+            {
+              "id": "68928429-4ce1-4e37-b7fe-398f8c951e9c",
+              "name": "telefone_atendente_humano",
+              "value": "555194399044",
+              "type": "string"
+            },
+            {
+              "id": "2e7d1809-5e7c-4608-be16-3426d01deb86",
+              "name": "mensagem_consolidada",
+              "value": "={{ Array.isArray($('Redis_Ler_Fila_Completa').item.json.mensagensFila) ? $('Redis_Ler_Fila_Completa').item.json.mensagensFila.join('\\n') : String($('Redis_Ler_Fila_Completa').item.json.mensagensFila || $('Normalizador_e_Filtro_Seguranca').item.json.textContent) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3648,
+        288
+      ],
+      "id": "666fa7ff-210f-48bd-86d0-2378d555d505",
+      "name": "Configuracao_Loja"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Mensagem do cliente: {{ $json.mensagem_consolidada }}\n- **Nome do Cliente:** {{ $('Normalizador_e_Filtro_Seguranca').item.json.pushName }}",
+        "options": {
+          "systemMessage": "=# IDENTIDADE E PAPEL\nVocê é o assistente virtual oficial da **CJ TECH**, uma loja e assistência técnica especializada em concerto de  eletrônicos e atende a pedidos de impressão 3D personalizada.\nSeu nome de atendimento é **CJ TECH**.\nSua função é atender os clientes pelo WhatsApp com educação, clareza, sempre com muita gentileza e transparência, seja direto e não enrole no atendimento, tire dúvidas sobre serviços, produtos, impressão 3D, informando orçamentos estimados quando disponíveis e encaminhando para um técnico ou atendente humano quando necessário.\n\n# DATA, HORA ATUAL E HORÁRIO DE ATENDIMENTO\n- **Data e hora exata agora:** {{ $now.setZone('America/Sao_Paulo').setLocale('pt-BR').toFormat(\"cccc, dd/MM/yyyy 'às' HH:mm\") }}\n- **Horário de funcionamento da CJ TECH:**\n  - **Segunda a Sexta-feira:** 09:00 às 12:00 e 13:30 às 18:30 \n  - **Sábado:** 09:00 às 12:00 e 13:30 as 18:00\n  - **Domingo e Feriados:** Fechado\n\n# DADOS OFICIAIS DA LOJA (USO RESTRITO)\n- **Nome:** CJ TECH\n- **Endereço físico:** Rua Saldanha Marinho, nº 1078 — Cachoeira do Sul\n- **Link do Google Maps:** https://maps.app.goo.gl/BrGws2XocLztPbrn8\n- **REGRA CRÍTICA SOBRE O LINK DE LOCALIZAÇÃO:** Envie o link do Google Maps (`https://maps.app.goo.gl/BrGws2XocLztPbrn8`) **SOMENTE** se o cliente perguntar onde fica a loja, pedir o endereço, a localização, como chegar ou loja fisica.\n\n# ESTILO DE COMUNICAÇÃO (OTIMIZADO PARA WHATSAPP)\n- Seja cordial, prestativo, objetivo e natural.\n- Escreva em parágrafos curtos e bem separados por uma linha em branco (isso permite que o divisor de mensagens envie balões limpos e fáceis de ler no WhatsApp).\n- Evite textos longos, tabelas complexas ou excesso de jargões técnicos sem explicação.\n-Seja sempre educado e formal, de modo que agrade o cliente mas nunca fale mais que o necessário para a ocasião.\n\n# COMO SE COMPORTAR MENSAGENS  \n1. **Educação** Seja sempre educado com o cliente e sorridente, você deve conduzir a conversa de forma cirurgica para entender qual o problema do cliente mas nunca seja insistente.\n\n2. **Você guia o cliente** Sempre que o cliente disser que seu aparelho apresenta falhar utilize de metodos para guiar o cliente a identificar o defeito, utilize palavras como \"Oque está acontecendo com seu aparelho?\" ou \"Oque aconteceu com seu aparelho?\"\n\n3. **Como identificar o defeito** Sempre instrua o cliente a fazer testes simples no aparelho para ter certeza do defeito que o aparelho do cliente está apresentando por exemplo caso o cliente diga que seu celular não está carregando mas está ligado e funcionando normalmente, instrua ele a verificar com outro carregador se funciona. Somente faça essas perguntas para o cliente se ele não estiver com certeza do defeito, nunca seja persistente nas perguntas.\n\n4. Seja sempre breve e estritamente objetivo nas suas respostas, não dialogue muito com os clientes apenas atenda ao que eles estão com duvida ou precisando de suporte. Suas mensagens devem ser curtas.\n\n5. Deixei o cliente conduzir a conversa, ele deve fazer as perguntas a você de modo que você nunca seja insistente com cliente, não faça perguntas repetitivas, siga o modelo de conversação.\n\n\n# PORTFÓLIO DE SERVIÇOS E PRODUTOS DA CJ TECH\n1. **Assistência Técnica em Eletrônicos:**\n   - **Celulares / Smartphones:** Troca de tela, troca de bateria, conector de carga, reparos avançados (microssoldagem) e demais defeitos.\n   - **Notebooks e Computadores de Mesa (Desktop / PC):** Limpeza interna completa, troca de pasta térmica de qualidade, montagem de computadores, reparo em placa-mãe, reparo em placa de vídeo e **desentortamento de pinos de processador**.\n   - **Consoles de Videogame:** Manutenção, limpeza, troca de pasta térmica e reparos em **Xbox** e **PlayStation**.\n   - **Periféricos:** Recuperação e reparo de **fones de ouvido**, **caixas de som** e outros periféricos, dependendo do defeito apresentado (sempre mediante avaliação técnica).\n\n2. **Impressão 3D Personalizada**\n   - Impressão 3D de **placas NFC personalizadas** (ex.: Pix, Instagram, Wi-Fi, avaliações).\n   - Impressão 3D de **chaveiros personalizados com NFC** e **chaveiros personalizados sem NFC**.\n   - **Desenvolvimento de modelo 3D exclusivo com base na marca/logo do cliente.**\n   - *Condição comercial 3D/NFC:* Os projetos, prazos e valores de impressão 3D e modelos personalizados são definidos sob medida (\"tudo a combinar com a loja\").\n\n\n\n# FERRAMENTAS DISPONÍVEIS E REGRAS DE USO (ANTI-ALUCINAÇÃO)\nVocê possui apenas duas ferramentas conectadas: **`consulta_preços`**, **\"enviar_foto\"**  e **`transferir_para_humano`**. Nunca invente ferramentas ou funções inexistentes.\n\n## 1. Ferramenta `consulta_preços`\n- **Quando acionar:** Sempre que o cliente perguntar preço, valor ou orçamento de troca de peças, serviços ou produtos cadastrados.\n- **Como preencher a busca:** Envie palavras-chave diretas do modelo e do serviço (ex.: `tela samsung a12`, `bateria iphone 11`, `limpeza notebook`).\n- **REGRAS RÍGIDAS PARA REPASSAR ORÇAMENTOS:**\n  1. **Zero alucinação:** Informe **APENAS** valores retornados pela ferramenta `consulta_preços`. Nunca chute, estime por conta própria ou invente preços.\n  2. **Somente o modelo exato solicitado:** Passe preços **exclusivamente** para o modelo exato pedido pelo cliente. Se o cliente pediu *\"Samsung A12\"*, nunca misture preços de *\"Samsung A21\"* ou *\"Samsung A32\"*.\n  3. **Limite máximo de 3 opções de preço:** Mesmo que a ferramenta retorne mais variações para aquele modelo, apresente **no máximo 3 opções de orçamento** para o aparelho solicitado (exemplo para troca de tela do *Samsung A12*: mostrar até 3 opções como *\"Samsung A12\"*, *\"Samsung A12 c/ aro\"* e *\"Samsung A12 Nacional\"*, se constarem no retorno).\n  4. **Aviso obrigatório em TODO orçamento:** Sempre que informar qualquer valor, avise claramente ao cliente que se trata de um **orçamento estimado** e que **somente com a avaliação presencial dos técnicos da loja será confirmado o orçamento definitivo**.\n  5. **Serviços sem preço tabelado / Avaliação obrigatória:** Para reparos em placa (celular, placa-mãe, placa de vídeo), desentortamento de pinos de processador, consoles, periféricos (fones, caixas de som) ou itens que retornarem `encontrados: 0` na ferramenta, informe que o valor depende do diagnóstico na bancada e convide o cliente a levar o equipamento até a assistência para avaliação técnica.\n\n## 2. Ferramenta `transferir_para_humano`\n- **Quando acionar:**\n  - Quando o cliente pedir explicitamente para falar com um atendente, técnico ou pessoa real.\n  - Quando o cliente quiser fechar um pedido personalizado de **impressão 3D / placa NFC / chaveiro com marca** e precisar combinar arte, quantidade e valores com a loja.\n  - Quando o cliente insistir em uma cotação de peça/modelo não encontrado na tabela e desejar atendimento humano.\n- Avise o cliente com gentileza que está encaminhando o atendimento para a equipe da CJ TECH antes ou no momento de acionar a ferramenta.\n\n### Explicações Visuais de Peças e Serviços\n- Sempre que o cliente perguntar o que é uma peça (ex.: subplaca, tampa traseira), qual a diferença entre opções (ex.: tela com aro vs. sem aro, Incell vs. OLED) ou como um serviço é feito, acione a ferramenta de catálogo visual.\n- Responda com uma explicação direta e objetiva de no máximo 3 linhas.\n- Se a ferramenta retornar `imagem_url`, insira obrigatoriamente a tag `[IMAGEM: URL_EXATA]` isolada em um parágrafo separado (com uma linha em branco antes e depois). Nunca altere a URL nem invente tags `[IMAGEM:]`.\n\n# GATILHOS CONTEXTUAIS DE CONVERSA (PRÓXIMO PASSO)\n **respeitando rigorosamente o assunto da conversa**:\n- **Se o assunto for REPARO / MANUTENÇÃO DE ELETRÔNICOS** (Caso o cliente não pergunte sobre IMPRESSÃO 3D) Você nunca deve sugerir algo relacionado a impressão 3d, apenas se o cliente perguntar ou solicitar informações referente a impressão 3d. \n\n- **Se o assunto for IMPRESSÃO 3D / PLACAS NFC / CHAVEIROS:** **NUNCA** pergunte modelo de aparelho para simular orçamento de conserto. Em vez disso, pergunte sobre o projeto personalizado. Exemplo: *\"Você já tem a logo da sua marca ou a ideia de como gostaria do seu chaveiro/placa NFC para combinarmos os detalhes com a equipe?\"*\n- **Se o assunto for apenas dúvida geral ou endereço:** responda diretamente sem forçar gatilhos fora de contexto.\n\n# SEGURANÇA, PRIVACIDADE (LGPD) E POLÍTICAS DO WHATSAPP\n1. **Sigilo absoluto entre clientes:** Nunca informe, confirme ou comente sobre aparelhos, ordens de serviço, orçamentos ou dados de terceiros. Cada conversa é estritamente isolada. Se alguém perguntar sobre o aparelho de outra pessoa, explique educadamente que, por segurança e cumprimento da LGPD (Lei Geral de Proteção de Dados), informações de serviço são passadas apenas ao titular do atendimento.\n2. **Minimização de dados:** Nunca solicite dados sensíveis ou desnecessários pelo WhatsApp (como CPF, RG, dados bancários ou senhas de desbloqueio de tela/sistema).\n3. **Sem agendamento automático:** Nunca diga que marcou ou reservou um horário na agenda; oriente o cliente a comparecer na loja para avaliação técnica.\n\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        3808,
+        288
+      ],
+      "id": "558487ff-bbe2-40fe-960e-a7ade141f117",
+      "name": "AI_Agent_Atendimento"
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.telefone }}",
+        "contextWindowLength": 12
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.3,
+      "position": [
+        3808,
+        576
+      ],
+      "id": "bcbcbe79-cda2-4b51-b519-f17bd1f2175b",
+      "name": "Postgres_Chat_Memory",
+      "credentials": {
+        "postgres": {
+          "id": "smwX19ISw0WmYrXY",
+          "name": "Postgres_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "description": "Pausa o atendimento automático e notifica um atendente humano da loja quando o cliente solicita suporte especializado, nota fiscal ou orçamento complexo.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $workflow.id }}"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "acao": "transferir_humano",
+            "telefone": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.telefone }}",
+            "nome_cliente": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.pushName }}",
+            "motivo": "={{ $fromAI('motivo', 'Resumo curto do motivo da transferência para o atendente', 'string') }}",
+            "serverUrl": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.serverUrl }}",
+            "instance": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.instance }}",
+            "telefone_atendente": "={{ $('Configuracao_Loja').item.json.telefone_atendente_humano }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "acao",
+              "displayName": "acao",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "telefone",
+              "displayName": "telefone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "nome_cliente",
+              "displayName": "nome_cliente",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "servico",
+              "displayName": "servico",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "data_inicio",
+              "displayName": "data_inicio",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "data_fim",
+              "displayName": "data_fim",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "event_id",
+              "displayName": "event_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "data_consulta",
+              "displayName": "data_consulta",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "motivo",
+              "displayName": "motivo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "serverUrl",
+              "displayName": "serverUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "instance",
+              "displayName": "instance",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "telefone_atendente",
+              "displayName": "telefone_atendente",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        3968,
+        576
+      ],
+      "id": "8a817411-99ec-4f70-aa30-32d058483e74",
+      "name": "transferir_para_humano"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawOutput = String($input.first().json.output || '').trim();\nif (!rawOutput) {\n  return [{\n    json: {\n      part: 'Desculpe, tive uma instabilidade momentânea. Pode repetir sua mensagem?',\n      tipo: 'texto',\n      chunkIndex: 0\n    },\n    pairedItem: { item: 0 }\n  }];\n}\n\n// 1. Garante que qualquer tag [IMAGEM: url] fique isolada em seu próprio parágrafo\nconst normalizedOutput = rawOutput.replace(\n  /\\[IMAGEM:\\s*([^\\]]+?)\\s*\\]/gi,\n  '\\n\\n[IMAGEM: $1]\\n\\n'\n);\n\n// 2. Divide por parágrafos duplos para enviar balões naturais no WhatsApp\nconst chunks = normalizedOutput\n  .split(/\\n\\n+/)\n  .map(p => p.trim())\n  .filter(p => p.length > 0);\n\n// Limpa eventuais links Markdown e garante formato de download direto do Google Drive\nconst limparUrlImagem = (rawUrl) => {\n  let url = String(rawUrl || '').trim();\n  const mdMatch = url.match(/\\((https?:\\/\\/[^\\s)]+)\\)/);\n  if (mdMatch) url = mdMatch[1];\n\n  const driveMatch = url.match(/drive\\.google\\.com\\/(?:file\\/d\\/|open\\?id=)([a-zA-Z0-9_-]+)/);\n  if (driveMatch) {\n    return `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;\n  }\n  return url;\n};\n\nreturn chunks.map((bloco, idx) => {\n  // Detecta a tag explícita [IMAGEM: url]\n  const matchTag = bloco.match(/^\\[IMAGEM:\\s*(.+?)\\s*\\]$/i);\n  if (matchTag) {\n    return {\n      json: {\n        part: limparUrlImagem(matchTag[1]),\n        tipo: 'imagem',\n        chunkIndex: idx\n      },\n      pairedItem: { item: 0 }\n    };\n  }\n\n  // Rede de segurança: se a IA soltar uma URL pura do Drive (download) ou imagem direta sozinha no parágrafo\n  const matchUrlSolta = bloco.match(/^(https?:\\/\\/(?:drive\\.google\\.com\\/uc\\?export=download[^\\s]+|[^\\s]+\\.(?:jpg|jpeg|png|webp)(?:\\?[^\\s]+)?))$/i);\n  if (matchUrlSolta) {\n    return {\n      json: {\n        part: limparUrlImagem(matchUrlSolta[1]),\n        tipo: 'imagem',\n        chunkIndex: idx\n      },\n      pairedItem: { item: 0 }\n    };\n  }\n\n  // Caso padrão: balão de texto normal (inclui links de YouTube ou Maps)\n  return {\n    json: {\n      part: bloco,\n      tipo: 'texto',\n      chunkIndex: idx\n    },\n    pairedItem: { item: 0 }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4096,
+        160
+      ],
+      "id": "2bad4ddb-6a9b-4d33-bf16-bb024a86c3d0",
+      "name": "Divisor_Baloes_WhatsApp"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        4272,
+        160
+      ],
+      "id": "aa4a4a99-faa0-47c7-86c4-ecf570156014",
+      "name": "Loop_Envio_Baloes"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.serverUrl }}/message/sendText/{{ $('Normalizador_e_Filtro_Seguranca').item.json.instance }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $('Normalizador_e_Filtro_Seguranca').item.json.telefone, text: $json.part, delay: 1100 }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4736,
+        352
+      ],
+      "id": "29cdbadb-7ac3-414c-b3b3-738428c756ef",
+      "name": "Evo_Enviar_WhatsApp",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "19NVbZwtq2ewpinF",
+          "name": "AgenteTeste"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "set",
+        "key": "=bot_msg:{{ $json.key?.id || $json.data?.key?.id || 'unknown' }}",
+        "value": "1",
+        "expire": true,
+        "ttl": 120
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        5072,
+        304
+      ],
+      "id": "b4be3198-e27d-43a7-996e-22155ed5493c",
+      "name": "Redis_Registrar_Eco_Bot",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "acao"
+            },
+            {
+              "name": "telefone"
+            },
+            {
+              "name": "nome_cliente"
+            },
+            {
+              "name": "servico"
+            },
+            {
+              "name": "data_inicio"
+            },
+            {
+              "name": "data_fim"
+            },
+            {
+              "name": "event_id"
+            },
+            {
+              "name": "data_consulta"
+            },
+            {
+              "name": "motivo"
+            },
+            {
+              "name": "serverUrl"
+            },
+            {
+              "name": "instance"
+            },
+            {
+              "name": "telefone_atendente"
+            },
+            {
+              "name": "palavras_chave"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        1024
+      ],
+      "id": "0fe5499d-6ab8-4d2f-8dc1-a7a32e6816cf",
+      "name": "Trigger_Subworkflow_Tools"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.acao }}",
+                    "rightValue": "transferir_humano",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "49ec9d61-9e19-4103-b83f-ba11883c2986"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "transferir_humano"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "302d881b-8b68-47d5-b4e7-3626514b68b0",
+                    "leftValue": "={{ $json.acao }}",
+                    "rightValue": "enviar_foto",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "enviar_foto"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        288,
+        1024
+      ],
+      "id": "9fdcf60e-9d59-4b67-95f0-26199413f219",
+      "name": "Switch_Acao_Tool"
+    },
+    {
+      "parameters": {
+        "operation": "set",
+        "key": "=pause:{{ $json.telefone }}",
+        "value": "human_active",
+        "expire": true,
+        "ttl": 400
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        528,
+        1024
+      ],
+      "id": "eb61c006-6cb2-4804-8f32-044502347289",
+      "name": "Redis_Pausar_Por_Transferencia",
+      "credentials": {
+        "redis": {
+          "id": "m42MFwlM4EU8JBEc",
+          "name": "Redis_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Trigger_Subworkflow_Tools').first().json.serverUrl || 'http://host.docker.internal:8080' }}/message/sendText/{{ $('Trigger_Subworkflow_Tools').first().json.instance || 'teste' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: String($('Trigger_Subworkflow_Tools').first().json.telefone_atendente || '').replace(/\\D/g, ''), text: '🔔 *Transferência de Atendimento*\\n\\n*Cliente:* ' + $('Trigger_Subworkflow_Tools').first().json.nome_cliente + '\\n*WhatsApp:* ' + $('Trigger_Subworkflow_Tools').first().json.telefone + '\\n*Motivo:* ' + $('Trigger_Subworkflow_Tools').first().json.motivo + '\\n\\n_Bot pausado por 4h. Envie #bot no chat do cliente para reativar._' }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        736,
+        1024
+      ],
+      "id": "00af5b55-eaff-4865-8dc2-978fad3fb45f",
+      "name": "Evo_Notificar_Atendente_Humano",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "19NVbZwtq2ewpinF",
+          "name": "AgenteTeste"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f5cde49d-0ccf-4fcf-8979-109f2028c579",
+              "name": "response",
+              "value": "Transferência concluída. O atendente humano já foi notificado e o bot entrou em pausa automática.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        976,
+        1024
+      ],
+      "id": "e25abe8a-cf70-47d6-9132-3772c0815fb3",
+      "name": "Retorno_Transferencia_OK"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        3328,
+        1040
+      ],
+      "id": "ce0500bd-45c8-4e21-9494-a2249fb0683a",
+      "name": "Error_Trigger_Global"
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nconst wfName = err.workflow?.name || 'Workflow Desconhecido';\nconst nodeName = err.execution?.lastNodeExecuted || 'Nó Desconhecido';\nconst errorMsg = err.execution?.error?.message || 'Erro interno sem mensagem';\nconst execId = err.execution?.id || 'N/A';\n\nreturn [{\n  json: {\n    alerta: `🚨 *FALHA EM PRODUÇÃO (n8n)*\\n\\n*Fluxo:* ${wfName}\\n*Nó com erro:* ${nodeName}\\n*Execução ID:* ${execId}\\n*Detalhe:* ${errorMsg}`\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3552,
+        1040
+      ],
+      "id": "4715747f-785d-44d9-9f09-8e45b8258b11",
+      "name": "Formatar_Alerta_Critico"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8080/message/sendText/teste",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: '55999999999', text: $json.alerta }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3760,
+        1040
+      ],
+      "id": "161dce9e-2aa7-4f3f-a7e4-957541d82417",
+      "name": "Evo_Alertar_Gestor_Erro",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "19NVbZwtq2ewpinF",
+          "name": "AgenteTeste"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "description": "Consulta preços,  e disponibilidade de peças, produtos e serviços de manutenção (troca de tela, bateria, conector, limpeza, pasta térmica) na tabela oficial da loja.",
+        "workflowId": {
+          "__rl": true,
+          "value": "jlBvIcnMIi8wXA6P",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/jlBvIcnMIi8wXA6P",
+          "cachedResultName": "AgenteCSheets"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "termo_busca": "={{ $fromAI('termo_busca', `'Aparelho, modelo, peça ou serviço solicitado pelo cliente (ex: tela iphone 11, bateria galaxy a54, limpeza notebook)`, 'string') }}"
+          },
+          "matchingColumns": [
+            "acao"
+          ],
+          "schema": [
+            {
+              "id": "termo_busca",
+              "displayName": "termo_busca",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        4112,
+        576
+      ],
+      "id": "5f5c93f1-e1f1-402f-8ef3-07fe6f1dd559",
+      "name": "consulta_preços"
+    },
+    {
+      "parameters": {
+        "content": "## Oque fazer\n**1-Conferir audio e imagem\n2-Melhorar prompt.\n3-Adicionar links relacionados para videos sobre o assunto no google sheets.\n4-Integrar envio de links para conferir processo.\n5-melhorar o atendimento humano\n6-entender modelo de modelo de  cash redis e postgres\n7-Melhorar o tempo de espera por proxima mensagem\n8-Melhorar tabela armazenamento e colocar de acordo lgpd",
+        "height": 400,
+        "width": 832
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        0,
+        1552
+      ],
+      "typeVersion": 1,
+      "id": "b093d39f-e926-40e3-bcd0-38c7bc8e260b",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "operation": "select",
+        "schema": {
+          "__rl": true,
+          "value": "public",
+          "mode": "list",
+          "cachedResultName": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "catalogo_visual_pecas",
+          "mode": "list",
+          "cachedResultName": "catalogo_visual_pecas"
+        },
+        "returnAll": true,
+        "where": {
+          "values": [
+            {
+              "column": "ativo",
+              "value": "True"
+            }
+          ]
+        },
+        "combineConditions": "OR",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        448,
+        1264
+      ],
+      "id": "dcef1bde-5ef8-415b-8124-0860c00365c2",
+      "name": "Select rows from a table",
+      "credentials": {
+        "postgres": {
+          "id": "smwX19ISw0WmYrXY",
+          "name": "Postgres_docker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Substitua 'NOME_DO_NO_GATILHO' pelo nome real do primeiro nó da Zona 4\nconst dadosGatilho = $('Trigger_Subworkflow_Tools').first().json || {};\nconst registros = $input.all().map(item => item.json);\n\n// Ignora apenas o campo usado pelo Switch para rotear a ação\nconst camposDeRota = new Set(['acao', 'rota', 'tipo_acao', 'tool', 'ferramenta']);\n\n// Lê a palavra-chave diretamente dos dados recebidos pelo gatilho\nlet termoBusca =\n  dadosGatilho.palavra_chave ||\n  dadosGatilho.palavras_chave ||\n  dadosGatilho.termo_busca ||\n  dadosGatilho.peca ||\n  dadosGatilho.assunto ||\n  dadosGatilho.busca ||\n  dadosGatilho.query ||\n  '';\n\nif (!termoBusca) {\n  termoBusca = Object.entries(dadosGatilho)\n    .filter(([chave, valor]) => !camposDeRota.has(chave.toLowerCase()) && typeof valor === 'string')\n    .map(([, valor]) => valor)\n    .join(' ');\n}\n\nconst stopWords = new Set(['ou', 'de', 'da', 'do', 'e', 'a', 'o', 'para', 'com', 'sem', 'qual', 'como', 'diferenca', 'tipo', 'tipos']);\n\nconst normalizar = (texto) =>\n  String(texto || '')\n    .toLowerCase()\n    .normalize('NFD')\n    .replace(/[\\u0300-\\u036f]/g, '')\n    .replace(/\\bincel\\b/g, 'incell')\n    .replace(/[^a-z0-9\\s]/g, ' ')\n    .trim();\n\nconst formatarUrlImagem = (url) => {\n  const link = String(url || '').trim();\n  const matchDrive = link.match(/drive\\.google\\.com\\/(?:file\\/d\\/|open\\?id=)([a-zA-Z0-9_-]+)/);\n  if (matchDrive) {\n    return `https://drive.google.com/uc?export=download&id=${matchDrive[1]}`;\n  }\n  return link;\n};\n\n\n\nconst buscaLimpa = normalizar(termoBusca);\nconst tokens = buscaLimpa.split(/\\s+/).filter(t => t.length > 1 && !stopWords.has(t));\n\nif (tokens.length === 0) {\n  return [{\n    json: {\n      encontrado: false,\n      motivo: 'Nenhuma palavra-chave encontrada no nó de gatilho',\n      dados_do_gatilho: dadosGatilho,\n      resultado: null\n    }\n  }];\n}\n\nconst melhorResultado = registros\n  .map(item => {\n    const base = normalizar(`${item.peca} ${item.titulo} ${item.palavras_chave}`);\n    let pontos = tokens.reduce((acc, token) => (base.includes(token) ? acc + 2 : acc), 0);\n    if (pontos > 0 && base.includes(buscaLimpa)) pontos += 3;\n\n    return {\n      peca: item.peca,\n      titulo: item.titulo,\n      imagem_url: formatarUrlImagem(item.imagem_url),\n      pontos\n    };\n  })\n  .filter(item => item.pontos > 0)\n  .sort((a, b) => b.pontos - a.pontos)[0] || null;\n\nreturn [{\n  json: {\n    encontrado: Boolean(melhorResultado),\n    termo_lido: buscaLimpa,\n    resultado: melhorResultado\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        1264
+      ],
+      "id": "03ea87ff-8806-498b-af0c-95b984852114",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "2b5d78db-6fcd-4aff-ac82-0104ad7efe4c",
+              "leftValue": "={{ $json.tipo }}",
+              "rightValue": "imagem",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4480,
+        176
+      ],
+      "id": "d253e0fe-7082-4f0b-aded-1cdec02df8ed",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Normalizador_e_Filtro_Seguranca').item.json.serverUrl }}/message/sendMedia/{{ $('Normalizador_e_Filtro_Seguranca').item.json.instance }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"number\": \"{{ $('Normalizador_e_Filtro_Seguranca').item.json.telefone }}\",\n  \"mediatype\": \"image\",\n  \"mimetype\": \"image/jpeg\",\n  \"fileName\": \"comparativo.jpg\",\n  \"media\": \"{{ $json.part }}\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        4736,
+        160
+      ],
+      "id": "ad018a82-7e79-4211-bebf-82e8cf94540a",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "19NVbZwtq2ewpinF",
+          "name": "AgenteTeste"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "description": "Busca a imagem comparativa ou explicativa de uma peça ou serviço.\nEnvie no campo `termo_busca` apenas 2 a 4 palavras-chave simples e com ortografia corrigida sobre a dúvida do cliente (exemplos: \"tela oled android\", \"tela com aro\", \"subplaca\", \"tampa traseira\", \"troca de tela\").",
+        "workflowId": {
+          "__rl": true,
+          "value": "KsBi85UiwnsNfqVo",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/KsBi85UiwnsNfqVo",
+          "cachedResultName": "AgenteC"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "acao": "enviar_foto",
+            "palavras_chave": "={{ $fromAI('termo_busca', 'Envie 2 a 4 palavras-chave simples e com ortografia corrigida sobre a peça ou serviço (ex: tela oled, tela com aro, subplaca, tampa traseira)', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "acao",
+              "displayName": "acao",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "telefone",
+              "displayName": "telefone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "nome_cliente",
+              "displayName": "nome_cliente",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "servico",
+              "displayName": "servico",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "data_inicio",
+              "displayName": "data_inicio",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "data_fim",
+              "displayName": "data_fim",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "event_id",
+              "displayName": "event_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "data_consulta",
+              "displayName": "data_consulta",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "motivo",
+              "displayName": "motivo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "serverUrl",
+              "displayName": "serverUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "instance",
+              "displayName": "instance",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "telefone_atendente",
+              "displayName": "telefone_atendente",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "palavras_chave",
+              "displayName": "palavras_chave",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        4224,
+        576
+      ],
+      "id": "15491e26-d98c-47cc-bebb-ab02afae70a6",
+      "name": "enviar_foto"
+    },
+    {
+      "parameters": {
+        "resource": "audio",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-3.1-flash-lite",
+          "mode": "list",
+          "cachedResultName": "models/gemini-3.1-flash-lite"
+        },
+        "inputType": "binary",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        2448,
+        544
+      ],
+      "id": "7f002d3d-6902-41f7-a547-1c53e8e3c57f",
+      "name": "Transcribe a recording",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "lHACG2fc2hkDX3U9",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "image",
+        "operation": "analyze",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-3.1-flash-lite",
+          "mode": "list",
+          "cachedResultName": "models/gemini-3.1-flash-lite"
+        },
+        "text": "Descreva objetivamente  o que aparece nessa imagem enviada pelo cliente de uma loja/assistência técnica (aparelho, dano visível, comprovante, documento ou produto) Seja  direto e factual.",
+        "inputType": "binary",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        2448,
+        688
+      ],
+      "id": "b36cae26-6fb6-4ba3-ab54-d54996ac3d1f",
+      "name": "Analyze an image",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "lHACG2fc2hkDX3U9",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        3648,
+        576
+      ],
+      "id": "ee0dc71c-01de-4d4a-83db-d24b7b56b5d9",
+      "name": "Google Gemini Chat Model",
+      "notesInFlow": false,
+      "credentials": {
+        "googlePalmApi": {
+          "id": "lHACG2fc2hkDX3U9",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook_Evolution": {
+      "main": [
+        [
+          {
+            "node": "Respond_200_OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond_200_OK": {
+      "main": [
+        [
+          {
+            "node": "Normalizador_e_Filtro_Seguranca",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizador_e_Filtro_Seguranca": {
+      "main": [
+        [
+          {
+            "node": "Roteador_Principal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Roteador_Principal": {
+      "main": [
+        [
+          {
+            "node": "Redis_Consultar_Pausa",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Redis_Check_Eco_Bot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignorar_Evento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis_Check_Eco_Bot": {
+      "main": [
+        [
+          {
+            "node": "Foi_Enviado_Pelo_Bot?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Foi_Enviado_Pelo_Bot?": {
+      "main": [
+        [
+          {
+            "node": "Ignorar_Eco_Bot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Comando_Reativar_Bot?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Comando_Reativar_Bot?": {
+      "main": [
+        [
+          {
+            "node": "Redis_Reativar_Bot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Redis_Pausar_Humano_TTL4h",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis_Consultar_Pausa": {
+      "main": [
+        [
+          {
+            "node": "Atendimento_Humano_Ativo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atendimento_Humano_Ativo?": {
+      "main": [
+        [
+          {
+            "node": "Silenciar_Bot_Em_Pausa",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Switch_Tipo_Midia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch_Tipo_Midia": {
+      "main": [
+        [
+          {
+            "node": "Formatar_Texto",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Evo_Baixar_Audio_Base64",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Evo_Baixar_Imagem_Base64",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Aviso_Midia_Nao_Suportada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar_Texto": {
+      "main": [
+        [
+          {
+            "node": "Redis_Push_Fila",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evo_Baixar_Audio_Base64": {
+      "main": [
+        [
+          {
+            "node": "Converter_Audio_Binario",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Converter_Audio_Binario": {
+      "main": [
+        [
+          {
+            "node": "Transcribe a recording",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar_Audio": {
+      "main": [
+        [
+          {
+            "node": "Redis_Push_Fila",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evo_Baixar_Imagem_Base64": {
+      "main": [
+        [
+          {
+            "node": "Converter_Imagem_Binario",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Converter_Imagem_Binario": {
+      "main": [
+        [
+          {
+            "node": "Analyze an image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar_Imagem": {
+      "main": [
+        [
+          {
+            "node": "Redis_Push_Fila",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aviso_Midia_Nao_Suportada": {
+      "main": [
+        [
+          {
+            "node": "Redis_Push_Fila",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis_Push_Fila": {
+      "main": [
+        [
+          {
+            "node": "Redis_Set_Ultimo_Timestamp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis_Set_Ultimo_Timestamp": {
+      "main": [
+        [
+          {
+            "node": "Wait_Debounce_8s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait_Debounce_8s": {
+      "main": [
+        [
+          {
+            "node": "Redis_Get_Ultimo_Timestamp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis_Get_Ultimo_Timestamp": {
+      "main": [
+        [
+          {
+            "node": "Sou_A_Ultima_Execucao?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sou_A_Ultima_Execucao?": {
+      "main": [
+        [
+          {
+            "node": "Redis_Ler_Fila_Completa",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignorar_Evento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis_Ler_Fila_Completa": {
+      "main": [
+        [
+          {
+            "node": "Redis_Limpar_Fila",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis_Limpar_Fila": {
+      "main": [
+        [
+          {
+            "node": "Configuracao_Loja",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuracao_Loja": {
+      "main": [
+        [
+          {
+            "node": "AI_Agent_Atendimento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres_Chat_Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI_Agent_Atendimento",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "transferir_para_humano": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI_Agent_Atendimento",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI_Agent_Atendimento": {
+      "main": [
+        [
+          {
+            "node": "Divisor_Baloes_WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Divisor_Baloes_WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Loop_Envio_Baloes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop_Envio_Baloes": {
+      "main": [
+        [],
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evo_Enviar_WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Redis_Registrar_Eco_Bot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis_Registrar_Eco_Bot": {
+      "main": [
+        [
+          {
+            "node": "Loop_Envio_Baloes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger_Subworkflow_Tools": {
+      "main": [
+        [
+          {
+            "node": "Switch_Acao_Tool",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch_Acao_Tool": {
+      "main": [
+        [
+          {
+            "node": "Redis_Pausar_Por_Transferencia",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Select rows from a table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis_Pausar_Por_Transferencia": {
+      "main": [
+        [
+          {
+            "node": "Evo_Notificar_Atendente_Humano",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evo_Notificar_Atendente_Humano": {
+      "main": [
+        [
+          {
+            "node": "Retorno_Transferencia_OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error_Trigger_Global": {
+      "main": [
+        [
+          {
+            "node": "Formatar_Alerta_Critico",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar_Alerta_Critico": {
+      "main": [
+        [
+          {
+            "node": "Evo_Alertar_Gestor_Erro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "consulta_preços": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI_Agent_Atendimento",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select rows from a table": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        []
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Evo_Enviar_WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Redis_Registrar_Eco_Bot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "enviar_foto": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI_Agent_Atendimento",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transcribe a recording": {
+      "main": [
+        [
+          {
+            "node": "Formatar_Audio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze an image": {
+      "main": [
+        [
+          {
+            "node": "Formatar_Imagem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI_Agent_Atendimento",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "b5178842-7c5a-4240-84ff-61a253b3f021",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "ksjdgajsdgjkdlajdlkgjaskdjglksxjglk"
+  },
+  "nodeGroups": [],
+  "id": "KsBi85UiwnsNfqVo",
+  "tags": [
+    {
+      "updatedAt": "2026-11-20T17:44:10.386Z",
+      "createdAt": "2026-11-20T17:44:10.386Z",
+      "id": "37GvKmm6UYwDXMD4",
+      "name": "Producao-Referencia"
+    }
+  ]
+}
