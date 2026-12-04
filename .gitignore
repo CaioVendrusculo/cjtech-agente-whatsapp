@@ -1,0 +1,12 @@
+﻿.env
+*.env.local
+*.pem
+*.key
+postgres_data/
+pgadmin_data/
+n8n_data/
+redis_data/
+evolution_instances/
+evolution_store/
+Thumbs.db
+.DS_Store
