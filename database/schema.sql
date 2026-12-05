@@ -156,8 +156,8 @@ SET row_security = off;
 --
 
 COPY public.catalogo_visual_pecas (id, peca, titulo, palavras_chave, imagem_url, ativo) FROM stdin;
-1	Tela	Telas Android: Incell, Oled e Original China	tela oled, tela incell, tela incel, original china, nacional, android, qualidade tela	https://drive.google	t
-2	Tela	Tela iphone: Incell, Oled, Soft Oled	tela oled, tela incell, soft oled, iphone, tela qualidade	https://drive.google	t
+1	Tela	Telas Android: Incell, Oled e Original China	tela oled, tela incell, tela incel, original china, nacional, android, qualidade tela	https://drive.google.
+2	Tela	Tela iphone: Incell, Oled, Soft Oled	tela oled, tela incell, soft oled, iphone, tela qualidade	https://drive.google.
 \.
 
 

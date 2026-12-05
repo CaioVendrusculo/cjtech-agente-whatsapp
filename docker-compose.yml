@@ -302,7 +302,7 @@ services:
     command:
       - "redis-server"
       - "--requirepass"
-      - "password"
+      - "password" 
       - "--appendonly"
       - "yes"
     container_name: "redis_memoria"
